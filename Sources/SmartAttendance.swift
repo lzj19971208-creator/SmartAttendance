@@ -11,7 +11,13 @@ import UIKit
   var body: some Scene {
     WindowGroup {
       Home().environmentObject(location)
-        .onChange(of: phase) { _, p in if p == .active { location.refresh() } }
+        .onChange(of: phase) { _, p in
+          if p == .active {
+            location.refresh()
+          } else if p == .background {
+            location.invalidateSample()
+          }
+        }
     }
   }
 }
@@ -26,10 +32,33 @@ struct Home: View {
   @State private var confirm = false
   @State private var message = ""
   var body: some View {
+    Group {
+      if location.data.testActive {
+        Lab(
+          observation: location.observation, statusText: location.status,
+          measure: { location.request() }, leave: { location.switchMode(testing: false) })
+      } else {
+        attendance
+      }
+    }
+    .alert(
+      "存储或服务异常",
+      isPresented: Binding(
+        get: { !location.error.isEmpty }, set: { if !$0 { location.error = "" } })
+    ) {
+      Button("关闭", role: .cancel) {}
+    } message: {
+      Text(location.error)
+    }
+  }
+  private var attendance: some View {
     TabView {
       NavigationStack {
         List {
           Section {
+            if !location.data.attendanceActive {
+              Label("考勤已暂停，需获取新的真实位置才能恢复", systemImage: "lock.fill").foregroundStyle(.orange)
+            }
             let rule = location.data.policy
             VStack(alignment: .leading, spacing: 14) {
               Label(
@@ -68,6 +97,9 @@ struct Home: View {
             .disabled(!location.ready)
           }
           Section {
+            DisclosureGroup("如何启用官方自动打卡？") {
+              Text("请在钉钉的考勤打卡设置中查找「极速打卡」，按企业允许的上下班时段开启。可用范围和触发条件由钉钉决定。本应用只能自动识别进出并提醒，无法读取该开关或代提交。")
+            }
             Button {
               launch(shortcut: false)
             } label: {
@@ -82,10 +114,11 @@ struct Home: View {
             NavigationLink("查询今日钉钉流水") { Records() }
             Button("本人已在钉钉核对，添加记录") { confirm = true }.disabled(!location.ready)
           } header: {
-            Text("钉钉考勤")
+            Text("正常模式 · 钉钉考勤")
           } footer: {
             Text("请在快捷指令中自行添加钉钉提供的动作并命名为“考勤打卡”。跳转不传位置，也不代表打卡成功。查询流水需另行配置企业授权服务。")
           }
+          .disabled(!location.data.attendanceActive || !location.ready)
           Section("本人确认记录") {
             if location.data.entries.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
             ForEach(location.data.entries) { e in
@@ -96,8 +129,15 @@ struct Home: View {
             }
           }
         }.navigationTitle("考勤助手")
-      }.tabItem { Label("考勤", systemImage: "clock") }
-      Lab().tabItem { Label("定位测试", systemImage: "map") }
+      }.tabItem { Label("正常模式", systemImage: "clock") }
+      VStack(spacing: 20) {
+        Image(systemName: "map.fill").font(.largeTitle).foregroundStyle(.teal)
+        Text("模拟模式 · 自动打卡演练").font(.title.bold())
+        Text("设置测试围栏，模拟进出时自动记上班和下班，仅保存到本机。测试期间暂停考勤围栏、提醒和钉钉入口，退出后重新核验位置。").multilineTextAlignment(
+          .center)
+        Button("进入测试模式") { location.switchMode(testing: true) }
+          .buttonStyle(.borderedProminent).disabled(!location.ready)
+      }.padding().tabItem { Label("模拟模式", systemImage: "map") }
       NavigationStack { Settings() }.tabItem { Label("设置", systemImage: "gear") }
     }
     .tint(.teal)
@@ -105,17 +145,13 @@ struct Home: View {
       Button("确认上班") { location.confirm("上班") }
       Button("确认下班") { location.confirm("下班") }
     }
-    .alert(
-      "存储或服务异常",
-      isPresented: Binding(
-        get: { !location.error.isEmpty }, set: { if !$0 { location.error = "" } })
-    ) {
-      Button("关闭", role: .cancel) {}
-    } message: {
-      Text(location.error)
-    }
   }
   private func launch(shortcut: Bool) {
+    guard location.canLaunch else {
+      location.request()
+      message = "已请求定位，请查看上方核验结果，核验通过后再次点击打开。"
+      return
+    }
     var u = URLComponents()
     u.scheme = "shortcuts"
     u.host = "run-shortcut"

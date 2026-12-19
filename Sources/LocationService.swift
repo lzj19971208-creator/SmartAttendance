@@ -28,6 +28,30 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
   @Published private(set) var sample: CLLocation?
   @Published private(set) var ready = false
   @Published var error = ""
+  @Published private(set) var observation: CLLocation?
+  var canLaunch: Bool {
+    guard ready, data.attendanceActive, let sample else { return false }
+    let check = verdict(sample)
+    return check == .inside || check == .outside
+  }
+  func switchMode(testing: Bool) {
+    guard ready, data.testActive != testing else { return }
+    var next = data
+    if testing { next.enterTest() } else { next.leaveTest(at: Date()) }
+    guard persist(next) else { return }
+    finish()
+    waitingPermission = false
+    sample = nil
+    observation = nil
+    status = testing ? "测试中 · 考勤已暂停" : "请重新获取真实位置以恢复考勤"
+    refresh()
+    if !testing { request() }
+  }
+  func invalidateSample() {
+    sample = nil
+    observation = nil
+    if !data.testActive { status = "请重新获取真实位置" }
+  }
 
   func application(
     _ application: UIApplication,
@@ -89,7 +113,7 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     refresh()
   }
   func confirm(_ kind: String) {
-    guard ready else { return }
+    guard ready, data.attendanceActive else { return }
     var value = data
     value.entries.insert(Entry(note: kind + " · 本人确认，非官方回执"), at: 0)
     persist(value)
@@ -114,7 +138,7 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     }
   }
   func setOffice() {
-    guard ready, let fix = sample, verdict(fix) != .rejected else {
+    guard ready, data.attendanceActive, let fix = sample, verdict(fix) != .rejected else {
       error = "请先获取 30 秒内的有效真实位置"
       return
     }
@@ -159,7 +183,7 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     let allowed =
       manager.authorizationStatus == .authorizedAlways
       && manager.accuracyAuthorization == .fullAccuracy
-    let active = data.monitoring && allowed
+    let active = data.attendanceActive && data.monitoring && allowed
     for r in manager.monitoredRegions where !active || r.identifier != regionID {
       manager.stopMonitoring(for: r)
     }
@@ -168,6 +192,10 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     {
       sample = nil
       status = "请允许精确定位并重新获取位置"
+    }
+    guard data.attendanceActive else {
+      regionStatus = data.testActive ? "测试中，围栏已暂停" : "等待新位置，围栏已暂停"
+      return
     }
     guard data.monitoring, let office = data.office else {
       regionStatus = "后台围栏已关闭"
@@ -195,7 +223,7 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     manager.startMonitoring(for: region)
   }
   func locationManager(_ manager: CLLocationManager, didStartMonitoringFor region: CLRegion) {
-    if data.monitoring && region.identifier == regionID {
+    if data.attendanceActive && data.monitoring && region.identifier == regionID {
       regionStatus = "系统已登记围栏"
     } else {
       manager.stopMonitoring(for: region)
@@ -208,10 +236,14 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     if data.monitoring { notify("围栏不可用，请检查定位设置") }
   }
   func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
-    if data.monitoring && region.identifier == regionID { locate(exit: false) }
+    if data.attendanceActive && data.monitoring && region.identifier == regionID {
+      locate(exit: false)
+    }
   }
   func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
-    if data.monitoring && region.identifier == regionID { locate(exit: true) }
+    if data.attendanceActive && data.monitoring && region.identifier == regionID {
+      locate(exit: true)
+    }
   }
   private func locate(exit: Bool) {
     guard ready else { return }
@@ -226,6 +258,7 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
       exiting = exit
       return
     }
+    observation = nil
     requesting = true
     exiting = exit
     sample = nil
@@ -273,11 +306,31 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
     guard requesting, let fix = locations.last else { return }
     defer { finish() }
+    if data.testActive {
+      guard CLLocationCoordinate2DIsValid(fix.coordinate), fix.horizontalAccuracy >= 0,
+        (-2...30).contains(-fix.timestamp.timeIntervalSinceNow)
+      else {
+        status = "系统样本无效或过期，请重新测量"
+        return
+      }
+      observation = fix
+      status = "仅用于比对，未写入考勤"
+      return
+    }
     let result = verdict(fix)
     guard result != .rejected else {
       status = "定位超时、精度不足或来源不可信，未采用"
       if data.monitoring { notify(status) }
       return
+    }
+    if !data.attendanceActive {
+      var next = data
+      guard next.resume(at: fix.timestamp, verdict: result) else {
+        status = "退出测试后尚无可用的新位置，请稍后重新获取"
+        return
+      }
+      guard persist(next) else { return }
+      refresh()
     }
     sample = fix
     guard data.office != nil else {
@@ -306,6 +359,7 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     finish()
   }
   private func notify(_ body: String) {
+    guard ready, data.attendanceActive else { return }
     if let last = data.lastAlerts[body], (0..<900).contains(Date().timeIntervalSince(last)) {
       return
     }
@@ -329,6 +383,10 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
       let settings = await center.notificationSettings()
       let ids = (1...7).flatMap { ["shift-\($0)-0", "shift-\($0)-1"] }
       center.removePendingNotificationRequests(withIdentifiers: ids)
+      guard data.attendanceActive else {
+        notificationStatus = "考勤通知已暂停"
+        return
+      }
       guard settings.authorizationStatus == .authorized else {
         notificationStatus = "未授权完整通知，请检查设置"
         return

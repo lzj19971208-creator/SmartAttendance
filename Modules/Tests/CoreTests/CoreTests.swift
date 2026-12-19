@@ -138,3 +138,58 @@ final class UpgradeTests: XCTestCase {
     }
   }
 }
+
+final class IsolationTests: XCTestCase {
+  func testTransition() throws {
+    var s = StateFile()
+    let t = Date()
+    s.enterTest()
+    XCTAssertFalse(s.attendanceActive)
+    XCTAssertFalse(s.resume(at: t, verdict: .inside))
+    s = try JSONDecoder().decode(StateFile.self, from: JSONEncoder().encode(s))
+    XCTAssertTrue(s.testActive)
+    s.leaveTest(at: t)
+    XCTAssertFalse(s.attendanceActive)
+    XCTAssertFalse(s.resume(at: t - 1, verdict: .inside))
+    XCTAssertFalse(s.resume(at: t + 1, verdict: .rejected))
+    XCTAssertFalse(s.resume(at: t + 1, verdict: .uncertain))
+    XCTAssertTrue(s.resume(at: t + 1, verdict: .outside))
+    XCTAssertTrue(s.attendanceActive)
+  }
+  func testOldState() throws {
+    let saved = try JSONEncoder().encode(StateFile())
+    let value = try JSONDecoder().decode(StateFile.self, from: saved)
+    XCTAssertTrue(value.attendanceActive)
+  }
+}
+
+final class PracticeTests: XCTestCase {
+  func testAutoLog() throws {
+    var track = Track()
+    let t = Date()
+    track.practice = Track.Practice(center: Point(0, 0), radius: 100)
+    track.route = [Point(0, -0.002), Point(0, 0), Point(0, 0.002)]
+    track.play(t)
+    track.evaluatePractice(at: t)
+    XCTAssertEqual(track.practice?.log.count, 0)
+    track.evaluatePractice(at: t + 30)
+    track.evaluatePractice(at: t + 31)
+    XCTAssertEqual(track.practice?.log.count, 1)
+    track = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(track))
+    track.evaluatePractice(at: t + 32)
+    track.evaluatePractice(at: t + 60)
+    XCTAssertEqual(track.practice?.log.map(\.arrival), [false, true])
+    track.stop()
+    track.evaluatePractice(at: t + 120)
+    XCTAssertEqual(track.practice?.log.count, 2)
+  }
+  func testDisabled() {
+    var track = Track()
+    track.hold()
+    track.evaluatePractice(at: Date())
+    XCTAssertNil(track.practice)
+    track.practice = Track.Practice(center: track.cursor, radius: 200)
+    track.evaluatePractice(at: Date())
+    XCTAssertEqual(track.practice?.log.first?.arrival, true)
+  }
+}

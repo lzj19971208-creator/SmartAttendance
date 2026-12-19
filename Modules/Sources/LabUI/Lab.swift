@@ -11,6 +11,7 @@
     @State private var name = ""
     @State private var lat = ""
     @State private var lon = ""
+    @State private var radius = 200
     @State private var hours = 24
     @State private var track = Track()
     @State private var camera: MapCameraPosition = .automatic
@@ -20,15 +21,60 @@
     @State private var message = ""
     @Environment(\.scenePhase) private var phase
     private let file = URL.applicationSupportDirectory.appending(path: "lab-v1.json")
-    public init() {}
+    private let observation: CLLocation?
+    private let statusText: String
+    private let measure: () -> Void
+    private let leave: () -> Void
+    public init(
+      observation: CLLocation?, statusText: String, measure: @escaping () -> Void,
+      leave: @escaping () -> Void
+    ) {
+      self.observation = observation
+      self.statusText = statusText
+      self.measure = measure
+      self.leave = leave
+    }
+    private func sourceLabel(_ fix: CLLocation) -> String {
+      guard let info = fix.sourceInformation else { return "来源未知" }
+      if info.isSimulatedBySoftware { return "软件模拟" }
+      if info.isProducedByAccessory { return "外设来源" }
+      return "未标记模拟或外设"
+    }
+    private func comparison(_ fix: CLLocation, target: Point) -> some View {
+      let distance = fix.distance(from: CLLocation(latitude: target.lat, longitude: target.lon))
+      return Button {
+        focus(Point(fix.coordinate.latitude, fix.coordinate.longitude))
+      } label: {
+        Text(
+          "\(sourceLabel(fix)) · \(fix.timestamp.formatted(date:.omitted,time:.standard)) · 相距 \(Int(distance)) m"
+        )
+        .font(.caption).monospacedDigit()
+      }
+    }
 
     public var body: some View {
       VStack(spacing: 0) {
+        HStack {
+          Button("实测系统位置", action: measure)
+          Spacer()
+          Button("退出测试") {
+            track.stop()
+            save()
+            leave()
+          }
+        }.padding(.horizontal).padding(.vertical, 6)
         TimelineView(.periodic(from: .now, by: refreshInterval)) { tick in
           let point = track.position(tick.date)
           ZStack(alignment: .topLeading) {
             MapReader { reader in
               Map(position: $camera) {
+                if let fix = observation {
+                  Marker("系统采样", coordinate: fix.coordinate).tint(.teal)
+                }
+                if let practice = track.practice {
+                  MapCircle(center: practice.center.coordinate, radius: Double(practice.radius))
+                    .foregroundStyle(.orange.opacity(0.22))
+                }
                 Marker("选点", coordinate: track.cursor.coordinate).tint(.indigo)
                 if track.route.count > 1 {
                   MapPolyline(coordinates: track.route.map(\.coordinate))
@@ -47,8 +93,13 @@
                 }
               }
             }
-            Text("测试沙盒 · 仅应用内").font(.caption.bold()).padding(9)
+            Text("考勤已暂停 · 模拟仅在应用内").font(.caption.bold()).padding(9)
               .background(.regularMaterial, in: Capsule()).padding().allowsHitTesting(false)
+          }
+          if let fix = observation {
+            comparison(fix, target: point ?? track.cursor)
+          } else {
+            Text(statusText).font(.caption).foregroundStyle(.secondary)
           }
           if track.duration > 0 && track.fixed == nil {
             ProgressView(value: track.elapsed(tick.date), total: track.duration)
@@ -64,7 +115,10 @@
             if let point {
               Button(point.label) { focus(point) }.monospacedDigit()
             }
-          }.font(.footnote).padding(12)
+          }.font(.footnote).padding(10)
+            .onChange(of: tick.date, initial: true) { _, now in
+              if phase == .active { track.evaluatePractice(at: now) }
+            }
         }.frame(maxHeight: .infinity)
         List {
           if !message.isEmpty { Text(message).foregroundStyle(.red) }
@@ -116,6 +170,7 @@
               }.onDelete { track.favorites.remove(atOffsets: $0) }
             }
           }
+          practiceControls
           Section("轨迹回放 · \(track.route.count) 个点") {
             HStack {
               Button(track.anchor == nil ? "播放 / 继续" : "暂停") {
@@ -143,7 +198,7 @@
             }
           }
           Button("清除全部测试数据", role: .destructive) { confirm = true }
-        }.frame(maxHeight: 330)
+        }.frame(maxHeight: 290)
       }
       .confirmationDialog("删除收藏、轨迹和测试状态？", isPresented: $confirm) {
         Button("全部删除", role: .destructive) {
@@ -159,7 +214,40 @@
       }
       .onAppear { if !loaded { restore() } }
       .onChange(of: phase) { _, p in if p == .active && failed { restore() } }
-      .onChange(of: track) { _, _ in save() }
+      .onChange(of: track) { _, _ in
+        if phase == .active { track.evaluatePractice(at: Date()) }
+        save()
+      }
+    }
+    private var practiceControls: some View {
+      Section {
+        if let practice = track.practice {
+          Text("测试围栏 · \(practice.radius) 米 · " + practice.center.label)
+          if let latest = practice.log.first {
+            Label(
+              (latest.arrival ? "模拟上班" : "模拟下班") + " · " + latest.date.formatted(),
+              systemImage: "clock.badge.checkmark")
+            DisclosureGroup("演练记录（\(practice.log.count)）") {
+              ForEach(practice.log) { item in
+                Text((item.arrival ? "进入 · 上班 " : "离开 · 下班 ") + item.date.formatted())
+              }
+            }
+          } else {
+            Text("等待模拟点进入围栏").foregroundStyle(.secondary)
+          }
+          Button("关闭并清空演练记录", role: .destructive) { track.practice = nil }
+        } else {
+          Stepper("测试半径 \(radius) 米", value: $radius, in: 50...2000, step: 50)
+          Button("将选点设为测试围栏并开启演练") {
+            track.practice = Track.Practice(center: track.cursor, radius: radius)
+            track.evaluatePractice(at: Date())
+          }
+        }
+      } header: {
+        Text("模拟自动打卡 · 仅本机")
+      } footer: {
+        Text("启动定点或轨迹后，前台采样进入记上班，离开记下班。仅保留最近 50 条，不发送至钉钉。")
+      }
     }
     private var refreshInterval: TimeInterval {
       guard phase == .active else { return 3600 }

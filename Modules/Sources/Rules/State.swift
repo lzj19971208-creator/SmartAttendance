@@ -17,6 +17,25 @@ public struct Office: Codable, Equatable {
 }
 
 public struct StateFile: Codable {
+  public private(set) var testing: Bool?
+  public private(set) var resumeAfter: Date?
+  public var testActive: Bool { testing == true }
+  public var attendanceActive: Bool { !testActive && resumeAfter == nil }
+  public mutating func enterTest() {
+    testing = true
+    resumeAfter = nil
+  }
+  public mutating func leaveTest(at now: Date) {
+    testing = false
+    resumeAfter = now
+  }
+  public mutating func resume(at timestamp: Date, verdict: Policy.Verdict) -> Bool {
+    guard !testActive, let cutoff = resumeAfter, timestamp > cutoff,
+      verdict == .inside || verdict == .outside
+    else { return false }
+    resumeAfter = nil
+    return true
+  }
   public var policy = Policy()
   public var office: Office?
   public var monitoring = false
