@@ -60,6 +60,10 @@ struct Home: View {
               Label("考勤已暂停，需获取新的真实位置才能恢复", systemImage: "lock.fill").foregroundStyle(.orange)
             }
             let rule = location.data.policy
+            if let plan = rule.plan, plan.automation {
+              Label("已启用工作日条件检查 · 需配置系统自动化", systemImage: "calendar.badge.clock")
+                .font(.footnote)
+            }
             VStack(alignment: .leading, spacing: 14) {
               Label(
                 "班次 · "
@@ -210,6 +214,7 @@ struct Settings: View {
               Button("使用本次位置") { service.setOffice() }
             }
         }
+        scheduleControls
         Section("每周排班 · 按班次开始日") {
           ForEach(1...7, id: \.self) { day in
             Toggle(
@@ -225,17 +230,21 @@ struct Settings: View {
           time("上班", $draft.start)
           time(draft.end < draft.start ? "下班（次日）" : "下班", $draft.end)
           Stepper("提前 \(draft.lead) 分钟提醒上班", value: $draft.lead, in: 0...60, step: 5)
-          Toggle("每周上下班通知", isOn: $reminders)
+          Toggle("工作日上下班通知", isOn: $reminders)
         }
         Section("围栏与异常提醒") {
           Stepper("半径 \(draft.radius) 米", value: $draft.radius, in: 50...2000, step: 50)
           Toggle("后台进出与异常通知", isOn: $monitor)
-          if monitor && service.data.office == nil { Text("请先设置工作地点") }
-          if !draft.valid { Text("请勾选工作日，班次时长须大于提前量") }
-          Button("保存排班和围栏设置") {
+          if (monitor || draft.plan?.automation == true) && service.data.office == nil {
+            Text("请先设置工作地点")
+          }
+          if !draft.valid { Text("请检查起止日期、工作日和班次时长") }
+          Button("保存日期、排班和围栏") {
             service.save(draft, monitor: monitor, reminders: reminders)
             saved = service.error.isEmpty
-          }.disabled(!draft.valid || (monitor && service.data.office == nil))
+          }.disabled(
+            !draft.valid
+              || ((monitor || draft.plan?.automation == true) && service.data.office == nil))
           if saved { Text("已保存，请查看系统状态").foregroundStyle(.secondary) }
         }
       }.disabled(!service.ready)
@@ -252,6 +261,42 @@ struct Settings: View {
       .onChange(of: monitor) { _, _ in saved = false }
       .onChange(of: reminders) { _, _ in saved = false }
   }
+  private var scheduleControls: some View {
+    Section {
+      Toggle(
+        "限定起止日期",
+        isOn: Binding(
+          get: { draft.plan != nil },
+          set: { enabled in
+            draft.plan = enabled ? WorkPlan() : nil
+          }))
+      if let plan = Binding($draft.plan) {
+        DatePicker("开始日期", selection: plan.first, displayedComponents: .date)
+        DatePicker("结束日期（含）", selection: plan.last, displayedComponents: .date)
+        Toggle("包含国务院指定的周末补班", isOn: plan.includeMakeup)
+        Toggle("允许快捷指令检查打卡条件", isOn: plan.automation)
+        if WorkPlan.key(plan.wrappedValue.last) > 20_271_231 {
+          Text("2028 年起暂无假期安排，未覆盖日期将暂停自动化。").foregroundStyle(.orange)
+        }
+        if plan.wrappedValue.automation {
+          DisclosureGroup("首次设置 · 快捷指令") {
+            Text("先设置真实工作地点，开启始终定位与精确位置，保存本页。")
+            Text(
+              "在系统「快捷指令」建立两条每天立即运行的定时自动化，分别在北京时间 " + clock(draft.start) + " 和 " + clock(draft.end)
+                + " 触发。")
+            Text("第一步选「智能考勤 → 检查工作日打卡条件」。第二步添加「如果」，仅在结果为是时运行钉钉官方「考勤打卡」，否则不执行。")
+            Text("时间窗口为设定时刻起 5 分钟。同一时段仅放行一次。未通过或钉钉要求解锁时请手动核对。更改班次后同步修改两条自动化。")
+          }
+        }
+      }
+    } header: {
+      Text("工作日计划 · 北京时间")
+    } footer: {
+      Text("自动跳过国务院公布的 2026、2027 年放假日期。未收录年份暂停。按班次开始日选星期，跨夜下班遇放假或超出结束日期也跳过。此处不能关闭钉钉自身的极速打卡。")
+    }
+    .environment(\.timeZone, WorkPlan.calendar.timeZone)
+    .environment(\.calendar, WorkPlan.calendar)
+  }
   private func reload() {
     draft = service.data.policy
     monitor = service.data.monitoring
@@ -263,15 +308,16 @@ struct Settings: View {
       label,
       selection: Binding(
         get: {
-          Calendar.current.date(
+          WorkPlan.calendar.date(
             from: DateComponents(
               year: 2001, month: 1, day: 15, hour: value.wrappedValue / 60,
               minute: value.wrappedValue % 60)) ?? Date()
         },
         set: { d in
           value.wrappedValue =
-            Calendar.current.component(.hour, from: d) * 60
-            + Calendar.current.component(.minute, from: d)
-        }), displayedComponents: .hourAndMinute)
+            WorkPlan.calendar.component(.hour, from: d) * 60
+            + WorkPlan.calendar.component(.minute, from: d)
+        }), displayedComponents: .hourAndMinute
+    ).environment(\.timeZone, WorkPlan.calendar.timeZone)
   }
 }

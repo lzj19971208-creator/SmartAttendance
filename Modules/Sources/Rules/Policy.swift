@@ -6,9 +6,10 @@ public struct Policy: Codable, Equatable {
   public var end = 1050
   public var lead = 0
   public var radius = 200
+  public var plan: WorkPlan?
   public init() {}
   public var valid: Bool {
-    !days.isEmpty && days.isSubset(of: 1...7) && (0...60).contains(lead)
+    (plan?.valid ?? true) && !days.isEmpty && days.isSubset(of: 1...7) && (0...60).contains(lead)
       && (0..<1440).contains(start) && (0..<1440).contains(end)
       && start != end && (50...2000).contains(radius)
       && (end - start + 1440) % 1440 > lead

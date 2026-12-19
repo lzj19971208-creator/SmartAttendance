@@ -193,3 +193,67 @@ final class PracticeTests: XCTestCase {
     XCTAssertEqual(track.practice?.log.first?.arrival, true)
   }
 }
+
+final class WorkPlanTests: XCTestCase {
+  func date(_ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0, _ year: Int = 2027)
+    -> Date
+  {
+    WorkPlan.calendar.date(
+      from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+  }
+  func state() -> StateFile {
+    var value = StateFile()
+    value.office = Office(30, 110)
+    var plan = WorkPlan(now: date(1, 1))
+    plan.last = date(12, 31)
+    plan.automation = true
+    value.policy.plan = plan
+    return value
+  }
+  func testHolidayAndWeekend() {
+    var v = state()
+    XCTAssertNil(v.eligibleSlot(at: date(1, 1, 8, 30)))
+    XCTAssertNil(v.eligibleSlot(at: date(2, 8, 8, 30)))
+    XCTAssertNil(v.eligibleSlot(at: date(1, 9, 8, 30)))
+    XCTAssertNil(v.eligibleSlot(at: date(1, 31, 8, 30)))
+    v.policy.plan?.includeMakeup = true
+    XCTAssertNotNil(v.eligibleSlot(at: date(1, 31, 8, 30)))
+    XCTAssertNil(v.eligibleSlot(at: date(1, 9, 8, 30)))
+    XCTAssertNil(v.policy.datedEvent(at: date(10, 1, 9), inside: true, exiting: false))
+    XCTAssertFalse(WorkPlan.allowedDate(date(10, 7, 12, 0, 2026)))
+    XCTAssertFalse(WorkPlan.allowedDate(date(1, 10, 12, 0, 2028)))
+  }
+  func testWindowAndIsolation() {
+    var v = state()
+    v.policy.plan?.first = date(1, 5, 12)
+    v.policy.plan?.last = date(1, 5, 12)
+    XCTAssertNil(v.eligibleSlot(at: date(1, 4, 8, 30)))
+    XCTAssertNil(v.eligibleSlot(at: date(1, 5, 8, 29)))
+    XCTAssertEqual(v.eligibleSlot(at: date(1, 5, 8, 30))?.arrival, true)
+    XCTAssertEqual(v.eligibleSlot(at: date(1, 5, 17, 34))?.arrival, false)
+    XCTAssertNil(v.eligibleSlot(at: date(1, 5, 17, 35)))
+    XCTAssertNil(v.eligibleSlot(at: date(1, 6, 8, 30)))
+    v.enterTest()
+    XCTAssertNil(v.eligibleSlot(at: date(1, 5, 8, 30)))
+  }
+  func testNightAndNotifications() {
+    var v = state()
+    v.policy.start = 1320
+    v.policy.end = 360
+    XCTAssertNotNil(v.eligibleSlot(at: date(1, 9, 6)))
+    XCTAssertNil(v.eligibleSlot(at: date(2, 5, 6)))
+    v.policy.plan?.last = date(1, 8)
+    XCTAssertNil(v.eligibleSlot(at: date(1, 9, 6)))
+    let alarms = v.policy.upcoming(after: date(1, 1))
+    XCTAssertEqual(alarms.count, 9)
+    XCTAssertEqual(alarms.first?.time, date(1, 4, 22))
+    XCTAssertEqual(alarms.last?.time, date(1, 8, 22))
+  }
+  func testLegacyAndDisabled() {
+    var v = state()
+    v.policy.plan = nil
+    XCTAssertNil(v.eligibleSlot(at: date(1, 4, 8, 30)))
+    XCTAssertEqual(v.policy.upcoming(after: date(1, 1)).count, 60)
+    XCTAssertEqual(v.policy.upcoming(after: date(1, 1)).first?.time, date(1, 4, 8, 30))
+  }
+}

@@ -1,3 +1,4 @@
+import AppIntents
 import CoreLocation
 import Rules
 import SwiftUI
@@ -130,7 +131,7 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     reconcile()
     Task {
       do {
-        if monitor || reminders {
+        if monitor || reminders || policy.plan?.automation == true {
           _ = try await center.requestAuthorization(options: [.alert, .sound])
         }
         updateAlarms()
@@ -344,10 +345,7 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     }
     let inside = result == .inside
     status = (inside ? "区域内" : "区域外") + " · 距中心 \(Int(distance(fix))) 米"
-    let c = Calendar.current.dateComponents([.weekday, .hour, .minute], from: fix.timestamp)
-    if let day = c.weekday, let h = c.hour, let m = c.minute,
-      let event = data.policy.event(day: day, minute: h * 60 + m, inside: inside, exiting: exiting)
-    {
+    if let event = data.policy.datedEvent(at: fix.timestamp, inside: inside, exiting: exiting) {
       status += "\n" + event.rawValue
       if data.monitoring { notify(event.rawValue) }
     }
@@ -359,7 +357,9 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     finish()
   }
   private func notify(_ body: String) {
-    guard ready, data.attendanceActive else { return }
+    guard ready, data.attendanceActive,
+      data.policy.plan?.contains(Date()) ?? WorkPlan.allowedDate(Date())
+    else { return }
     if let last = data.lastAlerts[body], (0..<900).contains(Date().timeIntervalSince(last)) {
       return
     }
@@ -381,7 +381,11 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
       await previous?.value
       guard !Task.isCancelled else { return }
       let settings = await center.notificationSettings()
-      let ids = (1...7).flatMap { ["shift-\($0)-0", "shift-\($0)-1"] }
+      let pending = await center.pendingNotificationRequests()
+      guard !Task.isCancelled else { return }
+      let ids = pending.map(\.identifier).filter {
+        $0.hasPrefix("shift-") || $0.hasPrefix("dated-")
+      }
       center.removePendingNotificationRequests(withIdentifiers: ids)
       guard data.attendanceActive else {
         notificationStatus = "考勤通知已暂停"
@@ -396,19 +400,21 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
         return
       }
       do {
-        for alarm in data.policy.alarms {
+        let alarms = data.policy.upcoming(after: Date())
+        for alarm in alarms {
           try Task.checkCancellation()
           let c = UNMutableNotificationContent()
           c.title = alarm.arrival ? "上班考勤提醒" : "下班考勤提醒"
           c.body = "请按真实出勤情况在钉钉核对考勤。"
           c.sound = .default
-          let date = DateComponents(
-            hour: alarm.minute / 60, minute: alarm.minute % 60, weekday: alarm.day)
-          let trigger = UNCalendarNotificationTrigger(dateMatching: date, repeats: true)
-          let id = "shift-\(alarm.day)-\(alarm.arrival ? 0 : 1)"
+          var date = WorkPlan.calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute], from: alarm.time)
+          date.timeZone = WorkPlan.calendar.timeZone
+          let trigger = UNCalendarNotificationTrigger(dateMatching: date, repeats: false)
+          let id = alarm.id
           try await center.add(.init(identifier: id, content: c, trigger: trigger))
         }
-        notificationStatus = "每周 \(data.policy.alarms.count) 条定时提醒"
+        notificationStatus = "已安排 \(alarms.count) 条提醒，最多 60 条，打开应用自动续排"
       } catch { notificationStatus = "提醒更新不完整，请重试：" + error.localizedDescription }
     }
   }
@@ -416,5 +422,99 @@ final class LocationService: NSObject, UIApplicationDelegate, ObservableObject,
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification
   ) async -> UNNotificationPresentationOptions {
     [.banner, .sound]
+  }
+}
+
+// The action only returns permission for the user's next Shortcuts step.
+struct WorkdayCheckIntent: AppIntent {
+  static var title: LocalizedStringResource = "检查工作日打卡条件"
+  static var description = IntentDescription("核对北京时间、放假安排、真实位置及工作范围。仅在符合条件时返回是，不提交考勤。")
+  static var openAppWhenRun: Bool = false
+
+  @MainActor
+  func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
+    let result = await AutomationCheck.check()
+    return .result(value: result)
+  }
+}
+
+@MainActor
+private final class AutomationCheck: NSObject, CLLocationManagerDelegate {
+  private let manager = CLLocationManager()
+  private var pending: CheckedContinuation<CLLocation?, Never>?
+  private var timer: Task<Void, Never>?
+  private static var busy = false
+  private static func load() -> StateFile? {
+    let url = URL.applicationSupportDirectory.appending(path: "attendance-v1.json")
+    guard let bytes = try? Data(contentsOf: url) else { return nil }
+    return try? JSONDecoder().decode(StateFile.self, from: bytes)
+  }
+  static func check() async -> Bool {
+    let defaults = UserDefaults.standard
+    let key = "last-approved-automation-slot"
+    guard !busy, let before = load(), let slot = before.eligibleSlot(at: Date()),
+      defaults.string(forKey: key) != slot.id
+    else { return false }
+    busy = true
+    defer { busy = false }
+    let probe = AutomationCheck()
+    let measurement = await probe.measure()
+    guard !Task.isCancelled, let state = load(),
+      state.eligibleSlot(at: Date()) == slot, let office = state.office
+    else { return false }
+    guard let fix = measurement,
+      probe.manager.authorizationStatus == .authorizedAlways,
+      probe.manager.accuracyAuthorization == .fullAccuracy,
+      CLLocationCoordinate2DIsValid(fix.coordinate),
+      fix.sourceInformation?.isSimulatedBySoftware == false,
+      fix.sourceInformation?.isProducedByAccessory == false
+    else { return await rejected(slot) }
+    let distance = fix.distance(
+      from: CLLocation(latitude: office.latitude, longitude: office.longitude))
+    guard
+      state.policy.evaluate(
+        distance: distance, accuracy: fix.horizontalAccuracy,
+        age: -fix.timestamp.timeIntervalSinceNow, trusted: true) == .inside
+    else { return await rejected(slot) }
+    defaults.set(slot.id, forKey: key)
+    return true
+  }
+  private static func rejected(_ slot: Policy.Slot) async -> Bool {
+    let content = UNMutableNotificationContent()
+    content.title = "本次自动化未通过位置检查"
+    content.body = "请检查定位权限、信号和工作范围，并在钉钉核对考勤。"
+    content.sound = .default
+    try? await UNUserNotificationCenter.current().add(
+      .init(identifier: "failed-" + slot.id, content: content, trigger: nil))
+    return false
+  }
+  private func measure() async -> CLLocation? {
+    guard manager.authorizationStatus == .authorizedAlways,
+      manager.accuracyAuthorization == .fullAccuracy
+    else { return nil }
+    manager.delegate = self
+    manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+    return await withCheckedContinuation { continuation in
+      pending = continuation
+      timer = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(10))
+        if !Task.isCancelled { self?.complete(nil) }
+      }
+      manager.requestLocation()
+    }
+  }
+  private func complete(_ fix: CLLocation?) {
+    timer?.cancel()
+    manager.stopUpdatingLocation()
+    manager.delegate = nil
+    let continuation = pending
+    pending = nil
+    continuation?.resume(returning: fix)
+  }
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    complete(locations.last)
+  }
+  func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    complete(nil)
   }
 }
