@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+.swiftpm/
+xcuserdata/
+build/
+Config/Signing.local.xcconfig
+*.p12
+*.mobileprovision
+build-ipa.*/
+__pycache__/

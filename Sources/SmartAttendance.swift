@@ -1,0 +1,241 @@
+import CoreLocation
+import LabUI
+import MapKit
+import Rules
+import SwiftUI
+import UIKit
+
+@main struct SmartAttendanceApp: App {
+  @UIApplicationDelegateAdaptor(LocationService.self) private var location
+  @Environment(\.scenePhase) private var phase
+  var body: some Scene {
+    WindowGroup {
+      Home().environmentObject(location)
+        .onChange(of: phase) { _, p in if p == .active { location.refresh() } }
+    }
+  }
+}
+
+private func clock(_ minute: Int) -> String {
+  String(format: "%02d:%02d", minute / 60, minute % 60)
+}
+
+struct Home: View {
+  @EnvironmentObject var location: LocationService
+  @Environment(\.openURL) private var openURL
+  @State private var confirm = false
+  @State private var message = ""
+  var body: some View {
+    TabView {
+      NavigationStack {
+        List {
+          Section {
+            let rule = location.data.policy
+            VStack(alignment: .leading, spacing: 14) {
+              Label(
+                "班次 · "
+                  + rule.days.sorted().map { ["日", "一", "二", "三", "四", "五", "六"][$0 - 1] }.joined(
+                    separator: " "), systemImage: "calendar"
+              )
+              .font(.subheadline)
+              Text(
+                clock(rule.start) + " – " + clock(rule.end) + (rule.end < rule.start ? " 次日" : "")
+              )
+              .font(.title.bold()).monospacedDigit().minimumScaleFactor(0.65)
+              Label(location.status, systemImage: "location.shield.fill")
+              if let p = location.sample {
+                TimelineView(.periodic(from: .now, by: 5)) { tick in
+                  Text(
+                    "采样 " + p.timestamp.formatted(date: .omitted, time: .standard)
+                      + " · ±\(Int(p.horizontalAccuracy)) 米"
+                      + (tick.date.timeIntervalSince(p.timestamp) > 30 ? " · 已过期" : "")
+                  )
+                  .font(.caption)
+                }
+              }
+            }.padding(.vertical, 10).foregroundStyle(.white)
+              .listRowBackground(
+                LinearGradient(
+                  colors: [
+                    Color(red: 0.03, green: 0.19, blue: 0.31),
+                    Color(red: 0.02, green: 0.42, blue: 0.42),
+                  ], startPoint: .topLeading, endPoint: .bottomTrailing))
+            Button {
+              location.request()
+            } label: {
+              Label("获取真实位置", systemImage: "location.fill")
+            }
+            .disabled(!location.ready)
+          }
+          Section {
+            Button {
+              launch(shortcut: false)
+            } label: {
+              Label("打开钉钉", systemImage: "arrow.up.forward.app")
+            }
+            Button {
+              launch(shortcut: true)
+            } label: {
+              Label("运行「考勤打卡」快捷指令", systemImage: "square.stack.3d.up")
+            }
+            if !message.isEmpty { Text(message).font(.footnote) }
+            NavigationLink("查询今日钉钉流水") { Records() }
+            Button("本人已在钉钉核对，添加记录") { confirm = true }.disabled(!location.ready)
+          } header: {
+            Text("钉钉考勤")
+          } footer: {
+            Text("请在快捷指令中自行添加钉钉提供的动作并命名为“考勤打卡”。跳转不传位置，也不代表打卡成功。查询流水需另行配置企业授权服务。")
+          }
+          Section("本人确认记录") {
+            if location.data.entries.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
+            ForEach(location.data.entries) { e in
+              VStack(alignment: .leading) {
+                Text(e.note)
+                Text(e.date.formatted()).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }
+        }.navigationTitle("考勤助手")
+      }.tabItem { Label("考勤", systemImage: "clock") }
+      Lab().tabItem { Label("定位测试", systemImage: "map") }
+      NavigationStack { Settings() }.tabItem { Label("设置", systemImage: "gear") }
+    }
+    .tint(.teal)
+    .confirmationDialog("仅添加本地记录", isPresented: $confirm) {
+      Button("确认上班") { location.confirm("上班") }
+      Button("确认下班") { location.confirm("下班") }
+    }
+    .alert(
+      "存储或服务异常",
+      isPresented: Binding(
+        get: { !location.error.isEmpty }, set: { if !$0 { location.error = "" } })
+    ) {
+      Button("关闭", role: .cancel) {}
+    } message: {
+      Text(location.error)
+    }
+  }
+  private func launch(shortcut: Bool) {
+    var u = URLComponents()
+    u.scheme = "shortcuts"
+    u.host = "run-shortcut"
+    u.queryItems = [.init(name: "name", value: "考勤打卡")]
+    guard let url = shortcut ? u.url : URL(string: "dingtalk://") else { return }
+    message = ""
+    openURL(url) { accepted in
+      message = accepted ? "请以钉钉显示的结果为准。" : "无法打开，请检查是否安装对应应用。"
+    }
+  }
+}
+
+struct Settings: View {
+  @EnvironmentObject private var service: LocationService
+  @Environment(\.openURL) private var openURL
+  @State private var draft = Policy()
+  @State private var reminders = false
+  @State private var monitor = false
+  @State private var reset = false
+  @State private var replace = false
+  @State private var saved = false
+
+  var body: some View {
+    Form {
+      Section("系统状态") {
+        Text(service.regionStatus)
+        Text(service.notificationStatus)
+        if UIApplication.shared.backgroundRefreshStatus != .available {
+          Text("后台 App 刷新不可用，可能无法接收围栏事件").foregroundStyle(.orange)
+        }
+        Button("申请始终定位权限") { service.always() }
+        Button("打开系统设置") {
+          if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        }
+        Button("重新检查权限与任务") {
+          service.refresh()
+          reload()
+        }
+      }
+      Group {
+        Section("工作地点 · 即时生效") {
+          if let p = service.data.office {
+            Map(
+              initialPosition: .region(
+                .init(center: p.center, latitudinalMeters: 5000, longitudinalMeters: 5000))
+            ) {
+              Marker("工作地点", coordinate: p.center)
+              MapCircle(center: p.center, radius: Double(draft.radius)).foregroundStyle(
+                .teal.opacity(0.18))
+            }.frame(height: 190).id(p.latitude.description + "/" + p.longitude.description)
+          }
+          Button("获取真实位置") { service.request() }
+          Text(service.status).font(.footnote)
+          Button("将本次真实位置设为中心") { replace = true }.disabled(service.sample == nil)
+            .confirmationDialog("更新工作地点？", isPresented: $replace) {
+              Button("使用本次位置") { service.setOffice() }
+            }
+        }
+        Section("每周排班 · 按班次开始日") {
+          ForEach(1...7, id: \.self) { day in
+            Toggle(
+              Calendar.current.weekdaySymbols[day - 1],
+              isOn: Binding(
+                get: {
+                  draft.days.contains(day)
+                },
+                set: { on in
+                  if on { draft.days.insert(day) } else { draft.days.remove(day) }
+                }))
+          }
+          time("上班", $draft.start)
+          time(draft.end < draft.start ? "下班（次日）" : "下班", $draft.end)
+          Stepper("提前 \(draft.lead) 分钟提醒上班", value: $draft.lead, in: 0...60, step: 5)
+          Toggle("每周上下班通知", isOn: $reminders)
+        }
+        Section("围栏与异常提醒") {
+          Stepper("半径 \(draft.radius) 米", value: $draft.radius, in: 50...2000, step: 50)
+          Toggle("后台进出与异常通知", isOn: $monitor)
+          if monitor && service.data.office == nil { Text("请先设置工作地点") }
+          if !draft.valid { Text("请勾选工作日，班次时长须大于提前量") }
+          Button("保存排班和围栏设置") {
+            service.save(draft, monitor: monitor, reminders: reminders)
+            saved = service.error.isEmpty
+          }.disabled(!draft.valid || (monitor && service.data.office == nil))
+          if saved { Text("已保存，请查看系统状态").foregroundStyle(.secondary) }
+        }
+      }.disabled(!service.ready)
+      Button("清除考勤数据并关闭提醒", role: .destructive) { reset = true }
+        .confirmationDialog("将删除全部记录、工作地点、排班与连接凭据", isPresented: $reset) {
+          Button("确认清除", role: .destructive) {
+            service.reset()
+            if !Records.forget() { service.error = "连接凭据删除失败，请解锁重试" }
+            reload()
+          }
+        }
+    }.navigationTitle("考勤设置").onAppear { reload() }
+      .onChange(of: draft) { _, _ in saved = false }
+      .onChange(of: monitor) { _, _ in saved = false }
+      .onChange(of: reminders) { _, _ in saved = false }
+  }
+  private func reload() {
+    draft = service.data.policy
+    monitor = service.data.monitoring
+    reminders = service.data.reminders
+    saved = false
+  }
+  private func time(_ label: String, _ value: Binding<Int>) -> some View {
+    DatePicker(
+      label,
+      selection: Binding(
+        get: {
+          Calendar.current.date(
+            from: DateComponents(
+              year: 2001, month: 1, day: 15, hour: value.wrappedValue / 60,
+              minute: value.wrappedValue % 60)) ?? Date()
+        },
+        set: { d in
+          value.wrappedValue =
+            Calendar.current.component(.hour, from: d) * 60
+            + Calendar.current.component(.minute, from: d)
+        }), displayedComponents: .hourAndMinute)
+  }
+}

@@ -1,0 +1,204 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+		000000000000000000000001 = {
+			isa = "PBXFileReference";
+			path = "Sources/LocationService.swift";
+			lastKnownFileType = "sourcecode.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000002 = {
+			isa = "PBXFileReference";
+			path = "Sources/Records.swift";
+			lastKnownFileType = "sourcecode.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000003 = {
+			isa = "PBXFileReference";
+			path = "Sources/SmartAttendance.swift";
+			lastKnownFileType = "sourcecode.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000004 = {
+			isa = "PBXFileReference";
+			path = "Resources/Assets.xcassets";
+			lastKnownFileType = "folder.assetcatalog";
+			sourceTree = "<group>";
+		};
+		000000000000000000000005 = {
+			isa = "PBXFileReference";
+			path = "Resources/PrivacyInfo.xcprivacy";
+			lastKnownFileType = "text.xml";
+			sourceTree = "<group>";
+		};
+		000000000000000000000006 = {
+			isa = "PBXFileReference";
+			path = "Config/App.xcconfig";
+			lastKnownFileType = "text.xcconfig";
+			sourceTree = "<group>";
+		};
+		000000000000000000000007 = {
+			isa = "PBXFileReference";
+			explicitFileType = "wrapper.application";
+			path = "SmartAttendance.app";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+		};
+		000000000000000000000008 = {
+			isa = "PBXGroup";
+			children = (000000000000000000000007, );
+			name = "Products";
+			sourceTree = "<group>";
+		};
+		000000000000000000000009 = {
+			isa = "PBXGroup";
+			children = (000000000000000000000001, 000000000000000000000002, 000000000000000000000003, 000000000000000000000004, 000000000000000000000005, 000000000000000000000006, 000000000000000000000008, );
+			sourceTree = "<group>";
+		};
+		00000000000000000000000A = {
+			isa = "XCLocalSwiftPackageReference";
+			relativePath = "Modules";
+		};
+		00000000000000000000000B = {
+			isa = "XCSwiftPackageProductDependency";
+			package = 00000000000000000000000A;
+			productName = "Rules";
+		};
+		00000000000000000000000C = {
+			isa = "XCSwiftPackageProductDependency";
+			package = 00000000000000000000000A;
+			productName = "LabUI";
+		};
+		00000000000000000000000D = {
+			isa = "XCBuildConfiguration";
+			name = "Debug";
+			buildSettings = {
+			};
+			baseConfigurationReference = 000000000000000000000006;
+		};
+		00000000000000000000000E = {
+			isa = "XCBuildConfiguration";
+			name = "Release";
+			buildSettings = {
+			};
+			baseConfigurationReference = 000000000000000000000006;
+		};
+		00000000000000000000000F = {
+			isa = "XCConfigurationList";
+			buildConfigurations = (00000000000000000000000D, 00000000000000000000000E, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = "Release";
+		};
+		000000000000000000000010 = {
+			isa = "PBXBuildFile";
+			fileRef = 000000000000000000000001;
+		};
+		000000000000000000000011 = {
+			isa = "PBXBuildFile";
+			fileRef = 000000000000000000000002;
+		};
+		000000000000000000000012 = {
+			isa = "PBXBuildFile";
+			fileRef = 000000000000000000000003;
+		};
+		000000000000000000000013 = {
+			isa = "PBXSourcesBuildPhase";
+			buildActionMask = 2147483647;
+			files = (000000000000000000000010, 000000000000000000000011, 000000000000000000000012, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000014 = {
+			isa = "PBXBuildFile";
+			productRef = 00000000000000000000000B;
+		};
+		000000000000000000000015 = {
+			isa = "PBXBuildFile";
+			productRef = 00000000000000000000000C;
+		};
+		000000000000000000000016 = {
+			isa = "PBXFrameworksBuildPhase";
+			buildActionMask = 2147483647;
+			files = (000000000000000000000014, 000000000000000000000015, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000017 = {
+			isa = "PBXBuildFile";
+			fileRef = 000000000000000000000004;
+		};
+		000000000000000000000018 = {
+			isa = "PBXBuildFile";
+			fileRef = 000000000000000000000005;
+		};
+		000000000000000000000019 = {
+			isa = "PBXResourcesBuildPhase";
+			buildActionMask = 2147483647;
+			files = (000000000000000000000017, 000000000000000000000018, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000001A = {
+			isa = "PBXNativeTarget";
+			name = "SmartAttendance";
+			buildConfigurationList = 00000000000000000000000F;
+			buildPhases = (000000000000000000000013, 000000000000000000000016, 000000000000000000000019, );
+			buildRules = ();
+			dependencies = ();
+			packageProductDependencies = (00000000000000000000000B, 00000000000000000000000C, );
+			productName = "SmartAttendance";
+			productReference = 000000000000000000000007;
+			productType = "com.apple.product-type.application";
+		};
+		00000000000000000000001B = {
+			isa = "XCBuildConfiguration";
+			name = "Debug";
+			buildSettings = {
+				SDKROOT = "iphoneos";
+				CLANG_ENABLE_MODULES = "YES";
+				CLANG_ENABLE_OBJC_ARC = "YES";
+				IPHONEOS_DEPLOYMENT_TARGET = "17.0";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				DEBUG_INFORMATION_FORMAT = "dwarf";
+				ENABLE_TESTABILITY = "YES";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+			};
+		};
+		00000000000000000000001C = {
+			isa = "XCBuildConfiguration";
+			name = "Release";
+			buildSettings = {
+				SDKROOT = "iphoneos";
+				CLANG_ENABLE_MODULES = "YES";
+				CLANG_ENABLE_OBJC_ARC = "YES";
+				IPHONEOS_DEPLOYMENT_TARGET = "17.0";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			};
+		};
+		00000000000000000000001D = {
+			isa = "XCConfigurationList";
+			buildConfigurations = (00000000000000000000001B, 00000000000000000000001C, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = "Release";
+		};
+		00000000000000000000001E = {
+			isa = "PBXProject";
+			attributes = {
+				LastUpgradeCheck = "1600";
+				BuildIndependentTargetsInParallel = "YES";
+			};
+			buildConfigurationList = 00000000000000000000001D;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			knownRegions = ("zh-Hans", "en", "Base", );
+			mainGroup = 000000000000000000000009;
+			packageReferences = (00000000000000000000000A, );
+			productRefGroup = 000000000000000000000008;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (00000000000000000000001A, );
+		};
+	};
+	rootObject = 00000000000000000000001E;
+}

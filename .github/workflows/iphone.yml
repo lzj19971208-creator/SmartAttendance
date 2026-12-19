@@ -1,0 +1,19 @@
+name: iPhone IPA (unsigned)
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash Scripts/check.sh
+      - run: bash Scripts/iphone.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartAttendance-unsigned
+          path: build-ipa.*/*.ipa
+          if-no-files-found: error
+          retention-days: 7
